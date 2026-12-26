@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>CashBook Mobile</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+<style>
+:root{--ink:#172033;--brand:#4338ca;--in:#0f8a4b;--out:#d32f3f}
+*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+body{margin:0;background:#eef1ff;color:var(--ink);font:15px system-ui,sans-serif;padding-bottom:170px}
+header{position:sticky;top:0;z-index:2;background:linear-gradient(120deg,#4338ca,#a21caf);color:#fff;padding:calc(12px + env(safe-area-inset-top)) 16px 12px;font-size:20px;font-weight:700;display:flex;gap:10px;align-items:center}
+main{padding:10px;max-width:720px;margin:auto}
+input,select,button{font:inherit;color:var(--ink);border:1px solid #c7cdf0;border-radius:10px;background:#fff;padding:10px;min-height:46px}
+input,select{width:100%;min-width:0}button{font-weight:700}
+.row{display:flex;gap:8px;margin-bottom:8px}.row>*{flex:1;min-width:0}
+.wa{background:#25d366}.pr{background:#2563eb}.pd{background:#ea580c}.wa,.pr,.pd,.go{color:#fff;border:0}
+.chips{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:6px 0}
+.chip{color:#fff;border-radius:10px;padding:8px 10px;font-size:13px}.chip b{display:block;font-size:19px}
+h2{margin:14px 0 0;padding:10px 12px;background:#312e81;color:#fff;border-radius:10px;font-size:17px}
+table{width:100%;border-collapse:collapse;background:#fff;font-size:13px}
+th{background:#4338ca;color:#fff}th,td{border:1px solid #d5daf5;padding:7px 5px;text-align:right;overflow-wrap:anywhere}
+th:first-child,td:first-child{text-align:left}
+tbody tr:nth-child(even){background:#f1f0ff}tfoot td{background:#fde68a;font-weight:700}
+.g{color:var(--in)}.r{color:var(--out)}
+.item{display:flex;align-items:center;gap:8px;background:#fff;border-radius:10px;border-left:6px solid var(--in);padding:10px;margin-bottom:6px;overflow-wrap:anywhere}
+.item.neg{border-color:var(--out)}.item span{flex:1}.item small{display:block;opacity:.65}
+.bar{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid #c7cdf0;padding:8px 8px calc(8px + env(safe-area-inset-bottom))}
+.bar .go{min-height:68px;font-size:21px}
+nav{display:flex}nav button{flex:1;border:0;padding:4px;font-size:12px;color:#64748b}nav button.on{color:var(--brand);background:#eef1ff}nav i{display:block;font-size:18px}
+dialog{width:100%;max-width:640px;margin:auto auto 0;border:0;border-radius:18px 18px 0 0;padding:16px}dialog::backdrop{background:#0008}
+#err{color:var(--out);font-weight:700}
+#toast{position:fixed;left:16px;right:16px;bottom:180px;background:#172033;color:#fff;padding:12px;border-radius:10px;text-align:center}
+[hidden],#print{display:none}
+@media print{@page{size:A4;margin:10mm}body{padding:0;background:#fff}header,main,.bar,dialog,#toast{display:none!important}#print{display:block}
+thead{display:table-header-group}tr{break-inside:avoid}.chips{grid-template-columns:repeat(4,1fr)}}
+.item,.chip,h2,table,button.go{box-shadow:0 3px 10px #31285f22}
+.ic{display:flex;justify-content:center;gap:18px;margin:8px 0}.ic button{width:58px;height:58px;border-radius:50%;font-size:26px}
+.ob,.ob td{background:#dbeafe!important;font-weight:700}.cb{background:#ede9fe;font-weight:700}
+details{background:#fff;border-radius:12px;padding:8px;margin-bottom:8px}summary{font-weight:700;color:var(--brand)}
+@media print{@page{margin:7mm}#print{font-size:10px}#print h2{font-size:12px;padding:3px 6px;margin:6px 0 0;box-shadow:none;break-after:avoid;display:flex;justify-content:space-between;border-radius:0}#print table{font-size:10px;box-shadow:none}#print th,#print td{padding:2px 4px}}
+</style>
+</head>
+<body>
+<header><button id="back" data-a="back" aria-label="Back" hidden>‹</button><span id="title"></span></header>
+<main id="main"></main>
+<div class="bar"><div class="row" id="actions"></div><nav></nav></div>
+<dialog id="sheet"></dialog>
+<div id="toast" hidden></div>
+<div id="print"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+<script src="https://www.gstatic.com/firebasejs/13.4.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/13.4.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore-compat.js"></script>
+<script src="firebase-config.js"></script>
+<script>
+const $=s=>document.querySelector(s), store=localStorage;
+let data={cash:[],customers:[],deleted:[]}, broken=false;
+try{data=JSON.parse(store.getItem('cashbook_app'))||data}catch(e){broken=true}
+let tab='cash', cust=null, q='', from='', to='', pick='', F={};
+function reset(){const t=today();q='';pick='';F={type:'',min:'',max:'',sort:'asc'};to=t;from=tab==='ledger'&&!cust?t.slice(0,8)+'01':t}
+const pass=()=>store.getItem('deletePassword')||'admin123';
+const save=()=>{try{if(broken)throw 0;store.setItem('cashbook_app',JSON.stringify(data));push()}catch(e){say('Could not save. Open in Chrome or Safari, or restore a backup.')}};
+const num=n=>new Intl.NumberFormat('en-IN',{maximumFractionDigits:2}).format(n);
+const rs=n=>'₹'+num(n);
+const r2=n=>Math.round(n*100)/100;
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const today=()=>new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,10);
+const dt=t=>t.date||new Date(t.id).toISOString().slice(0,10);
+const dmy=d=>d.split('-').reverse().join('/');
+const uid=()=>Date.now()*1000+Math.floor(Math.random()*1000);
+const val=t=>t.type==='in'?t.amount:-t.amount;
+const sum=a=>r2(a.reduce((s,t)=>s+val(t),0));
+const of=id=>data.cash.filter(t=>(t.customerId??null)===id).sort((a,b)=>dt(a).localeCompare(dt(b))||a.id-b.id);
+const C=id=>data.customers.find(c=>c.id===id);
+const byName=()=>[...data.customers].sort((a,b)=>a.name.localeCompare(b.name));
+const bal=(id,end)=>r2((C(id)?.opening||0)+sum(of(id).filter(t=>!end||dt(t)<=end)));
+const green='#0f8a4b', red='#d32f3f', col=n=>n<0?red:green;
+
+function statement(id,ledger){
+  const all=of(id), open=r2((C(id)?.opening||0)+sum(all.filter(t=>from&&dt(t)<from)));
+  let run=open;
+  const period=all.filter(t=>(!from||dt(t)>=from)&&(!to||dt(t)<=to)).map(t=>{run=r2(run+val(t));return{t,run}});
+  const a=period.filter(({t})=>(t.desc+' '+t.amount).toLowerCase().includes(q)&&(!F.type||t.type===F.type)&&(!F.min||t.amount>=+F.min)&&(!F.max||t.amount<=+F.max));
+  if(F.sort==='desc')a.reverse();
+  if(F.sort==='high')a.sort((x,y)=>y.t.amount-x.t.amount);
+  let i=0,o=0;
+  const rows=a.map(({t,run})=>{t.type==='in'?i+=t.amount:o+=t.amount;
+    const x=t.type==='in'?num(t.amount):'', y=t.type==='out'?num(t.amount):'';
+    return{t,c:[dmy(dt(t)),t.desc,...(ledger?[y,x]:[x,y]),num(run)]}});
+  return{title:C(id)?.name||'Cash Book',period:`${from?dmy(from):'Start'} to ${dmy(to||today())}`,open,close:run,
+    head:['Date','Details',...(ledger?['Debit','Credit']:['Cash in','Cash out']),'Balance'],cols:ledger?[red,green]:[green,red],
+    rows:[{ob:1,c:[from?dmy(from):'','Opening balance','','',num(open)]},...rows],
+    foot:[['','Total',...(ledger?[num(o),num(i)]:[num(i),num(o)]),''],['','Closing balance','','',num(run)]],
+    chips:[['Opening balance',open,'#2563eb'],['Total in',r2(i),green],['Total out',r2(o),red],['Closing balance',run,'#7e22ce']]};
+}
+function trial(){
+  let d=0,c=0;const rows=[];
+  byName().forEach(x=>{const v=bal(x.id,to);if(!v)return;v<0?d-=v:c+=v;rows.push({c:[x.name,v<0?num(-v):'',v>0?num(v):'']})});
+  return{title:'Trial Balance',period:'As on '+dmy(to||today()),head:['Account','Debit (₹)','Credit (₹)'],cols:[red,green],first:1,rows,
+    foot:[['Total',num(d),num(c)],['Net balance',c<d?num(r2(d-c)):'',c>=d?num(r2(c-d)):'']],chips:[['Total debit',r2(d),red],['Total credit',r2(c),green],['Net balance',r2(c-d),'#7e22ce']]};
+}
+const reports=id=>id?[statement(+id,true)]:tab==='trial'?[trial()]:tab==='ledger'?byName().filter(c=>!pick||c.id==pick).map(c=>statement(c.id,true)):[statement(cust,false)];
+
+const chips=r=>`<div class="chips">${r.chips.map(([l,v,c])=>`<div class="chip" style="background:${c}">${l}<b>${rs(v)}</b></div>`).join('')}</div>`;
+const table=r=>{const f=r.first||2;return`<table><thead><tr>${r.head.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${r.rows.map(x=>`<tr class="${x.ob?'ob':''}">${x.c.map((v,i)=>`<td style="color:${i>=f?r.cols[i-f]||'inherit':'inherit'}">${esc(v)}</td>`).join('')}</tr>`).join('')||''}</tbody><tfoot>${r.foot.map(f=>`<tr>${f.map(v=>`<td>${v}</td>`).join('')}</tr>`).join('')}</tfoot></table>`};
+const btn=(a,label,extra='')=>`<button type="button" data-a="${a}" ${extra}>${label}</button>`;
+const ib=(a,i,c,l)=>btn(a,`<i class="${i}"></i>`,`class="${c}" aria-label="${l}" title="${l}"`);
+const share=()=>`<div class="ic">${ib('wa','fab fa-whatsapp','wa','WhatsApp')}${ib('print','fas fa-print','pr','Print')}${ib('pdf','fas fa-file-pdf','pd','PDF')}</div>`;
+function body(){
+  if(tab==='cash'||cust){const r=statement(cust,false);return chips(r)+`<div class="item ob"><span>Opening balance</span><b>${rs(r.open)}</b></div>`+r.rows.slice(1).map(({t,c})=>
+    `<div class="item ${t.type==='out'?'neg':''}" data-a="edit" data-id="${t.id}"><span>${esc(t.desc)}<small>${c[0]}, balance ₹${c[4]}</small></span><b class="${t.type==='in'?'g':'r'}">${rs(t.amount)}</b>${btn('del','<i class="fas fa-trash r"></i>',`data-id="${t.id}" aria-label="Delete"`)}</div>`).join('')+`<div class="item cb"><span>Closing balance</span><b>${rs(r.close)}</b></div>`}
+  if(tab==='cust')return byName().filter(c=>c.name.toLowerCase().includes(q)).map(c=>{const v=bal(c.id);return`<div class="item ${v<0?'neg':''}" data-a="open" data-id="${c.id}"><span>${esc(c.name)}</span><b class="${v<0?'r':'g'}">${rs(v)}</b></div>`}).join('')||'<p>No customers found.</p>';
+  return reports().map(r=>`<h2>${esc(r.title)}</h2>${chips(r)}${table(r)}`).join('')||'<p>No customers yet.</p>';
+}
+const input=(id,type,value,label)=>`<label>${label}<input id="${id}" type="${type}" value="${esc(value)}"></label>`;
+function render(){
+  const tabs={cash:['Cash book','book'],cust:['Customers','users'],ledger:['Ledger','list'],trial:['Trial balance','scale-balanced'],more:['More','gear']};
+  $('#title').textContent=cust?C(cust).name:tabs[tab][0];
+  $('#back').hidden=!cust;
+  const book=tab==='cash'||cust, rep=book||tab==='ledger'||tab==='trial';
+  let h='';
+  if(rep){
+    if(tab==='ledger')h+=`<div class="row"><select id="pick" aria-label="Customer"><option value="">All customers</option>${byName().map(c=>`<option value="${c.id}" ${c.id==pick?'selected':''}>${esc(c.name)}</option>`).join('')}</select></div>`;
+    h+=`<div class="row">${tab==='trial'?'':input('from','date',from,'From')}${input('to','date',to,tab==='trial'?'As on':'To')}</div>`;
+    if(tab!=='trial')h+=`<div class="row">${btn('range','Today','data-id="day"')}${btn('range','This month','data-id="month"')}${btn('range','All','data-id="all"')}</div>`;
+    if(book){const sel=(id,list)=>`<select id="${id}" aria-label="${id}">${list.map(([v,l])=>`<option value="${v}" ${F[id]===v?'selected':''}>${l}</option>`).join('')}</select>`;
+      h+=`<details ${F.open?'open':''}><summary><i class="fas fa-filter"></i> Filters</summary><div class="row">${sel('type',[['','In and out'],['in','Cash in'],['out','Cash out']])}${sel('sort',[['asc','Oldest first'],['desc','Newest first'],['high','Highest amount']])}</div><div class="row">${input('min','number',F.min,'Min amount')}${input('max','number',F.max,'Max amount')}</div>${btn('clear','Clear filters')}</details>`}
+    h+=share();
+  }
+  if(cust)h+=`<div class="row">${btn('custedit','Edit customer')}${btn('delc','Delete customer','class="r"')}</div>`;
+  if(book||tab==='cust')h+=`<div class="row"><input id="q" placeholder="Search" value="${esc(q)}"></div>`;
+  if(tab==='more')h=syncCard()+`<div class="row">${btn('backup','Download backup')}${btn('restore','Restore backup')}</div><div class="row">${btn('reset','Reset all data','class="r"')}</div><h3>Deleted entries</h3>`+(data.deleted.map(t=>`<div class="item"><span>${esc(t.desc)}<small>${esc(t.originalCustomer||'General')}, ${dmy(dt(t))}, ${rs(t.amount)} ${t.type}</small></span>${btn('undo','Restore',`data-id="${t.id}"`)}${btn('purge','<i class="fas fa-xmark r"></i>',`data-id="${t.id}" aria-label="Delete forever"`)}</div>`).join('')||'<p>Nothing deleted.</p>');
+  else h+=`<div id="list">${body()}</div>`;
+  $('#main').innerHTML=h;
+  $('#actions').innerHTML=book?btn('in','+ Cash in','class="go" style="background:var(--in)"')+btn('out','− Cash out','class="go" style="background:var(--out)"'):tab==='cust'?btn('custadd','+ Add customer','class="go pr"')+btn('transfer','⇄ Transfer','class="go pd"'):'';
+  $('nav').innerHTML=Object.entries(tabs).map(([k,[l,i]])=>btn('tab',`<i class="fas fa-${i}"></i>${l.split(' ')[0]}`,`data-id="${k}" class="${k===tab?'on':''}"`)).join('');
+}
+
+let timer;
+function say(m){const e=$('#err');if($('#sheet').open&&e){e.textContent=m;return}const t=$('#toast');t.textContent=m;t.hidden=false;clearTimeout(timer);timer=setTimeout(()=>t.hidden=true,4000)}
+function sheet(html,onOk,label='Save'){
+  const d=$('#sheet');if(d.open)d.close();
+  d.innerHTML=`<form><button hidden></button>${html}<p id="err"></p><div class="row">${btn('close','Cancel')}${label?`<button class="go pr">${label}</button>`:''}</div></form>`;
+  d.querySelector('form').onsubmit=e=>{e.preventDefault();if(onOk()!==false){d.close();render()}};
+  d.showModal();
+}
+const ask=(msg,yes,pw)=>sheet(`<h3>${esc(msg)}</h3>${pw?input('cp','password','','Delete password'):''}`,()=>{if(pw&&$('#cp').value!==pass()){say('Wrong password.');return false}yes()},'Yes');
+const amt=id=>{const n=Number($('#'+id).value.replace(/,/g,''));return n>0?r2(n):0};
+
+function entryForm(type,t){
+  sheet(`<h3>${t?'Edit entry':type==='in'?'Cash in':'Cash out'}</h3>${input('amount','text',t?.amount??'','Amount')}${input('desc','text',t?.desc??'','Description')}${input('date','date',t?dt(t):today(),'Date')}${t?`<label>Type<select id="type"><option value="in">Cash in</option><option value="out" ${type==='out'?'selected':''}>Cash out</option></select></label>`:''}`,()=>{
+    const n=amt('amount'),desc=$('#desc').value.trim(),date=$('#date').value||today();
+    if(!n||!desc){say('Enter an amount and a description.');return false}
+    if(t)Object.assign(t,{amount:n,desc,date,type:$('#type').value});else data.cash.push({id:uid(),date,desc,amount:n,type,customerId:cust});
+    save();
+  });
+  $('#amount').inputMode='decimal';
+}
+function custForm(c){
+  const o=c?.opening||0;
+  sheet(`<h3>${c?'Edit':'Add'} customer</h3>${input('name','text',c?.name??'','Name')}${input('phone','tel',c?.phone??'','WhatsApp number')}${input('opening','number',Math.abs(o)||'','Opening balance')}<label>Opening type<select id="side"><option value="-1">Debit (customer owes you)</option><option value="1" ${o>0?'selected':''}>Credit (you owe customer)</option></select></label>`,()=>{
+    const name=$('#name').value.trim();if(!name){say('Enter a name.');return false}
+    const opening=r2(Math.abs(+$('#opening').value||0)*$('#side').value);
+    const phone=$('#phone').value.replace(/\D/g,'');
+    c?Object.assign(c,{name,opening,phone}):data.customers.push({id:uid(),name,opening,phone});save();
+  });
+}
+function transfer(){
+  if(data.customers.length<2)return say('Add at least two customers first.');
+  const opts=n=>byName().map((c,i)=>`<option value="${c.id}" ${i===n?'selected':''}>${esc(c.name)} (${rs(bal(c.id))})</option>`).join('');
+  sheet(`<h3>Transfer balance</h3><label>From<select id="f">${opts(0)}</select></label><label>To<select id="t">${opts(1)}</select></label>${input('amount','number','','Amount')}${input('desc','text','','Description (optional)')}`,()=>{
+    const f=+$('#f').value,t=+$('#t').value,n=amt('amount'),d=$('#desc').value.trim()||'Balance Transfer';
+    if(f===t||!n){say('Choose two different customers and an amount.');return false}
+    data.cash.push({id:uid(),date:today(),desc:`${d} (to ${C(t).name})`,amount:n,type:'in',customerId:f},{id:uid()+1,date:today(),desc:`${d} (from ${C(f).name})`,amount:n,type:'out',customerId:t});
+    save();setTimeout(()=>say('Transfer done.'));
+  },'Transfer');
+}
+const trash=(list,name)=>{list.forEach(t=>data.deleted.push({...t,deletedDate:new Date().toISOString(),originalCustomer:name}));data.cash=data.cash.filter(t=>!list.includes(t))};
+
+function makePdf(id){
+  if(!window.jspdf){say('PDF needs internet. Reconnect and reopen.');return}
+  const doc=new jspdf.jsPDF(),list=reports(id);
+  if(!list.length){say('Nothing to export.');return}
+  let y=8;
+  list.forEach(r=>{
+    if(y>262){doc.addPage();y=8}
+    doc.setFillColor('#4338ca');doc.rect(8,y,194,7,'F');doc.setTextColor('#ffffff');
+    doc.setFontSize(11);doc.text(r.title,10,y+5);doc.setFontSize(8);doc.text(r.period,200,y+5,{align:'right'});
+    const f=r.first||2;
+    doc.autoTable({startY:y+7,margin:{left:8,right:8,top:8,bottom:8},theme:'grid',head:[r.head.map(h=>h.replace(' (₹)',''))],body:r.rows.map(x=>x.c),foot:r.foot,showFoot:'lastPage',rowPageBreak:'avoid',
+      styles:{fontSize:8,cellPadding:1.1},headStyles:{fillColor:'#312e81'},footStyles:{fillColor:'#fde68a',textColor:'#172033'},alternateRowStyles:{fillColor:'#f1f0ff'},
+      didParseCell:d=>{if(d.column.index>=f)d.cell.styles.halign='right';if(d.section!=='body')return;const c=r.cols[d.column.index-f];if(c)d.cell.styles.textColor=c;if(r.rows[d.row.index].ob){d.cell.styles.fillColor='#dbeafe';d.cell.styles.fontStyle='bold'}}});
+    y=doc.lastAutoTable.finalY+4;
+  });
+  const title=list.length>1?'All_Ledgers':list[0].title;
+  return{doc,name:`${title}_${today()}.pdf`};
+}
+async function shareFile(id){
+  const p=makePdf(id);if(!p)return;const file=new File([p.doc.output('blob')],p.name,{type:'application/pdf'});
+  if(navigator.canShare?.({files:[file]}))try{await navigator.share({files:[file]});return}catch(e){if(e.name==='AbortError')return}
+  p.doc.save(p.name);say('PDF downloaded. Attach it in WhatsApp.');
+}
+function send(id){
+  const c=C(+id);if(!c.phone)return shareFile(id);
+  sheet(`<h3>${esc(c.name)}</h3><div class="row">${btn('file','Share PDF file',`data-id="${id}" class="go wa"`)}${btn('chat','Open chat',`data-id="${id}" class="go pr"`)}</div><p>Open chat downloads the PDF. Attach it with the paperclip.</p>`,null,'');
+}
+function download(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
+
+const A={
+  signin:()=>sheet('<h3>Sign in to sync</h3>'+input('em','email','','Email')+input('pw','password','','Password'),()=>{
+    auth.signInWithEmailAndPassword($('#em').value.trim(),$('#pw').value).then(()=>$('#sheet').close()).catch(e=>say('Sign in failed: '+e.code));return false},'Sign in'),
+  signout:()=>auth.signOut(),
+  tab:id=>{tab=id;cust=null;reset();render();scrollTo(0,0)},
+  open:id=>{cust=+id;reset();render()}, back:()=>{cust=null;reset();render()}, close:()=>$('#sheet').close(),
+  in:()=>entryForm('in'), out:()=>entryForm('out'), custadd:()=>custForm(), custedit:()=>custForm(C(cust)), transfer,
+  edit:id=>{const t=data.cash.find(x=>x.id==id);entryForm(t.type,t)},
+  del:id=>ask('Move this entry to Deleted?',()=>{trash(data.cash.filter(x=>x.id==id),C(cust)?.name||'General');save()}),
+  delc:()=>{const n=C(cust).name;ask(`Delete ${n}? Entries move to Deleted.`,()=>{trash(of(cust),n);data.customers=data.customers.filter(c=>c.id!==cust);cust=null;save()},true)},
+  undo:id=>{const i=data.deleted.findIndex(x=>x.id==id),{deletedDate,originalCustomer,...t}=data.deleted[i];
+    if(t.customerId!=null&&!C(t.customerId))data.customers.push({id:t.customerId,name:originalCustomer||'Restored customer'});
+    data.cash.push(t);data.deleted.splice(i,1);save();render()},
+  purge:id=>ask('Delete forever?',()=>{data.deleted=data.deleted.filter(x=>x.id!=id);save()},true),
+  print:()=>{$('#print').innerHTML=reports().map(r=>`<h2><span>${esc(r.title)}</span><span>${esc(r.period)}</span></h2>${table(r)}`).join('');window.print()},
+  pdf:()=>{const p=makePdf();if(p)p.doc.save(p.name)},
+  wa:()=>{
+    const one=cust||(tab==='ledger'&&pick);
+    if(one)return send(one);
+    if(tab!=='ledger')return shareFile();
+    sheet('<h3>Send ledger to</h3>'+byName().map(c=>`<div class="item"><span>${esc(c.name)}</span>${btn('send','<i class="fab fa-whatsapp"></i>',`data-id="${c.id}" class="wa" aria-label="Send to ${esc(c.name)}"`)}</div>`).join(''),null,'');
+  },
+  send, file:id=>shareFile(id),
+  chat:id=>{const p=C(+id).phone,m=makePdf(id);window.open(`https://wa.me/${p.length===10?'91':''}${p}?text=${encodeURIComponent('Please find your statement.')}`,'_blank');if(m)m.doc.save(m.name)},
+  range:id=>{to=today();from=id==='day'?to:id==='month'?to.slice(0,8)+'01':'';render()},
+  clear:()=>{F={type:'',min:'',max:'',sort:'asc',open:true};q='';render()},
+  backup:()=>download(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),`cashbook_backup_${today()}.json`),
+  restore:()=>{const f=document.createElement('input');f.type='file';f.accept='.json';
+    f.onchange=async()=>{try{const r=JSON.parse(await f.files[0].text());
+      if(![r.cash,r.customers,r.deleted].every(Array.isArray))throw 0;
+      ask('Overwrite all data, on every synced phone?',()=>{data={cash:r.cash,customers:r.customers,deleted:r.deleted};broken=false;save()})}catch(e){say('Not a valid backup file.')}};f.click()},
+  reset:()=>ask('Permanently erase all data, on every synced phone?',()=>{data={cash:[],customers:[],deleted:[]};broken=false;save()},true)
+};
+document.addEventListener('click',e=>{const el=e.target.closest('[data-a]');if(el)A[el.dataset.a](el.dataset.id)});
+$('#main').addEventListener('input',e=>{const{id,value}=e.target;
+  if(id==='q'){q=value.toLowerCase();$('#list').innerHTML=body();return}
+  if(id==='from')from=value;else if(id==='to')to=value;else if(id==='pick')pick=value;else if(['type','sort','min','max'].includes(id)){F[id]=value;F.open=true}else return;
+  $('#list').innerHTML=body()});
+/* ---------- sync ---------- */
+const KEYS=['cash','customers','deleted'];
+let auth=null, root=null, stops=[], ready={}, sent={}, known={}, status='';
+const sig=x=>x===undefined?undefined:JSON.stringify(x,Object.keys(x).sort());
+const synced=()=>KEYS.every(k=>ready[k]);
+const keep=()=>{if(broken)return;store.setItem('cashbook_app',JSON.stringify(data));if(root)store.setItem('cashbook_known',JSON.stringify({uid:auth.currentUser.uid,known}))};
+const fail=e=>{status='Sync error: '+e.code;say(status)};
+function push(){
+  if(!root||broken||!synced())return;
+  KEYS.forEach(k=>{
+    const local=new Map(data[k].map(x=>[String(x.id),sig(x)]));
+    new Set([...local.keys(),...Object.keys(known[k])]).forEach(id=>{
+      const l=local.get(id), s=k+id, cur=s in sent?sent[s]:known[k][id];
+      if(l===cur)return;
+      sent[s]=l;
+      const d=root.collection(k).doc(id);
+      (l?d.set(JSON.parse(l)):d.delete()).catch(fail);
+    });
+  });
+}
+function merge(k,snap){
+  const remote=new Map(snap.docs.map(d=>[d.id,sig(d.data())]));
+  const local=new Map(data[k].map(x=>[String(x.id),sig(x)]));
+  new Set([...remote.keys(),...Object.keys(known[k])]).forEach(id=>{
+    const r=remote.get(id);
+    if(local.get(id)===known[k][id]){r?local.set(id,r):local.delete(id)}
+    r?known[k][id]=r:delete known[k][id];
+    if(sent[k+id]===r)delete sent[k+id];
+  });
+  data[k]=[...local.values()].map(j=>JSON.parse(j));
+}
+function watch(user){
+  stops.forEach(f=>f());stops=[];ready={};sent={};root=null;
+  if(!user){status='Not signed in';render();return}
+  let old={};try{old=JSON.parse(store.getItem('cashbook_known'))||{}}catch(e){}
+  known=old.uid===user.uid&&store.getItem('cashbook_app')?old.known:{cash:{},customers:{},deleted:{}};
+  root=firebase.firestore().collection('users').doc(user.uid);
+  status='Connecting…';render();
+  stops=KEYS.map(k=>root.collection(k).onSnapshot({includeMetadataChanges:true},snap=>{
+    if(broken||snap.metadata.fromCache){status='Offline: changes upload when reconnected';return}
+    if(snap.metadata.hasPendingWrites)return;
+    merge(k,snap);ready[k]=true;status=synced()?'Synced':'Connecting…';
+    push();keep();
+    if(cust&&!C(cust))cust=null;
+    render();
+  },fail));
+}
+function syncCard(){
+  if(!auth)return'<p>Sync is off. Add your details to firebase-config.js and open online.</p>';
+  const u=auth.currentUser;
+  return`<div class="item"><span><i class="fas fa-cloud"></i> ${esc(status)}<small>${u?esc(u.email):''}</small></span>${u?btn('signout','Sign out'):btn('signin','Sign in')}</div>`;
+}
+function startSync(){
+  const c=window.FIREBASE_CONFIG;
+  if(!window.firebase||!c||c.apiKey.startsWith('PASTE'))return;
+  firebase.initializeApp(c);auth=firebase.auth();auth.onAuthStateChanged(watch);
+}
+reset();render();startSync();
+if(broken)say('Saved data is unreadable. Restore a backup.');
+</script>
+</body>
+</html>
